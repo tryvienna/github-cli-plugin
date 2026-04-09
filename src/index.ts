@@ -51,6 +51,21 @@ export const prCreatedEvent = defineEvent({
   }),
 });
 
+export const prMergedEvent = defineEvent({
+  name: 'pr.merged',
+  description: 'A pull request was merged.',
+  schema: z.object({
+    sessionId: z.string().nullable(),
+    projectPath: z.string().nullable(),
+    cwd: z.string().nullable(),
+    prNumber: z.number().nullable(),
+    prUrl: z.string().nullable(),
+    prRepository: z.string().nullable(),
+    mergeMethod: z.string().nullable(),
+    timestamp: z.string(),
+  }),
+});
+
 /**
  * Parse git commit success output: "[branch hash] message\n N file(s) changed..."
  * Returns { hash, message, filesChanged } or null if not a success output.
@@ -63,6 +78,24 @@ function parseCommitOutput(output: string): { hash: string; message: string; fil
     hash: match[1],
     message: match[2],
     filesChanged: filesMatch ? parseInt(filesMatch[1], 10) : null,
+  };
+}
+
+/**
+ * Parse `gh pr merge` success output: "✓ Squashed and merged pull request #123"
+ * Returns { prNumber, mergeMethod } or null if not a merge success output.
+ */
+function parseMergeOutput(output: string): { prNumber: number | null; mergeMethod: string } | null {
+  // Matches: ✓ Merged pull request #123
+  //          ✓ Squashed and merged pull request #123
+  //          ✓ Rebased and merged pull request #123
+  const match = output.match(/✓\s+(?:(Squashed|Rebased) and )?[Mm]erged pull request #(\d+)/i);
+  if (!match) return null;
+  const method = match[1]?.toLowerCase() ?? 'merge';
+  const mergeMethod = method === 'squashed' ? 'squash' : method === 'rebased' ? 'rebase' : 'merge';
+  return {
+    prNumber: parseInt(match[2], 10),
+    mergeMethod,
   };
 }
 
@@ -85,7 +118,7 @@ export const githubCliPlugin = definePlugin({
     ghGistEntity,
   ],
 
-  events: [commitCreatedEvent, prCreatedEvent],
+  events: [commitCreatedEvent, prCreatedEvent, prMergedEvent],
 
   listensTo: [
     {
@@ -107,33 +140,55 @@ export const githubCliPlugin = definePlugin({
         if (p.isError) return;
         if (p.toolName !== 'Bash' && p.toolName !== 'Skill') return;
 
-        // Parse the git commit success output for hash and details
+        // Detect git commit
         const parsed = parseCommitOutput(p.output);
-        if (!parsed) return;
-
-        ctx.logger.info('Commit created — about to emit', {
-          toolUseId: p.toolUseId,
-          commitHash: parsed.hash,
-          commitMessage: parsed.message,
-          filesChanged: parsed.filesChanged,
-        });
-        try {
-          ctx.emit('commit.created', {
-          sessionId: p.sessionId,
-          projectPath: p.projectPath,
-          cwd: p.cwd,
-          branch: p.branch,
-          commitHash: parsed.hash,
-          commitMessage: parsed.message,
-          filesChanged: parsed.filesChanged,
-          toolUseId: p.toolUseId,
-          timestamp: p.timestamp,
-        });
-          ctx.logger.info('Commit created — emit succeeded');
-        } catch (err) {
-          ctx.logger.error('Commit created — emit FAILED', {
-            error: err instanceof Error ? err.message : String(err),
+        if (parsed) {
+          ctx.logger.info('Commit created — about to emit', {
+            toolUseId: p.toolUseId,
+            commitHash: parsed.hash,
+            commitMessage: parsed.message,
+            filesChanged: parsed.filesChanged,
           });
+          try {
+            ctx.emit('commit.created', {
+              sessionId: p.sessionId,
+              projectPath: p.projectPath,
+              cwd: p.cwd,
+              branch: p.branch,
+              commitHash: parsed.hash,
+              commitMessage: parsed.message,
+              filesChanged: parsed.filesChanged,
+              toolUseId: p.toolUseId,
+              timestamp: p.timestamp,
+            });
+            ctx.logger.info('Commit created — emit succeeded');
+          } catch (err) {
+            ctx.logger.error('Commit created — emit FAILED', {
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+
+        // Detect gh pr merge
+        const merged = parseMergeOutput(p.output);
+        if (merged) {
+          ctx.logger.info('PR merged via CLI', { prNumber: merged.prNumber, mergeMethod: merged.mergeMethod });
+          try {
+            ctx.emit('pr.merged', {
+              sessionId: p.sessionId,
+              projectPath: p.projectPath,
+              cwd: p.cwd,
+              prNumber: merged.prNumber,
+              prUrl: null,
+              prRepository: null,
+              mergeMethod: merged.mergeMethod,
+              timestamp: p.timestamp,
+            });
+          } catch (err) {
+            ctx.logger.error('PR merged — emit FAILED', {
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
         }
       },
     },
