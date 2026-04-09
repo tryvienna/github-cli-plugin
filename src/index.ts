@@ -5,7 +5,8 @@
  * Auth: Delegated to `gh auth login` (no OAuth/PAT management)
  */
 
-import { definePlugin } from '@tryvienna/sdk';
+import { definePlugin, defineEvent } from '@tryvienna/sdk';
+import { z } from 'zod';
 import { githubCliIntegration } from './integration';
 import {
   ghPrEntity,
@@ -18,6 +19,52 @@ import {
 import { GitHubNavSection } from './ui/GitHubNavSection';
 import { GitHubPluginDrawer } from './ui/GitHubPluginDrawer';
 import { GitHubFeed } from './ui/GitHubFeed';
+
+export const commitCreatedEvent = defineEvent({
+  name: 'commit.created',
+  description: 'A git commit was successfully created by Claude Code.',
+  schema: z.object({
+    sessionId: z.string(),
+    projectPath: z.string(),
+    cwd: z.string(),
+    branch: z.string().nullable(),
+    commitHash: z.string(),
+    commitMessage: z.string().nullable(),
+    filesChanged: z.number().nullable(),
+    toolUseId: z.string(),
+    timestamp: z.string(),
+  }),
+});
+
+export const prCreatedEvent = defineEvent({
+  name: 'pr.created',
+  description: 'A pull request was created by Claude Code.',
+  schema: z.object({
+    sessionId: z.string(),
+    projectPath: z.string(),
+    cwd: z.string(),
+    branch: z.string().nullable(),
+    prNumber: z.number().nullable(),
+    prUrl: z.string(),
+    prRepository: z.string().nullable(),
+    timestamp: z.string(),
+  }),
+});
+
+/**
+ * Parse git commit success output: "[branch hash] message\n N file(s) changed..."
+ * Returns { hash, message, filesChanged } or null if not a success output.
+ */
+function parseCommitOutput(output: string): { hash: string; message: string; filesChanged: number | null } | null {
+  const match = output.match(/^\[[\w./-]+ ([a-f0-9]+)\] (.+)/);
+  if (!match) return null;
+  const filesMatch = output.match(/(\d+) files? changed/);
+  return {
+    hash: match[1],
+    message: match[2],
+    filesChanged: filesMatch ? parseInt(filesMatch[1], 10) : null,
+  };
+}
 
 export const githubCliPlugin = definePlugin({
   id: 'github_cli',
@@ -36,6 +83,91 @@ export const githubCliPlugin = definePlugin({
     ghWorkflowRunEntity,
     ghReleaseEntity,
     ghGistEntity,
+  ],
+
+  events: [commitCreatedEvent, prCreatedEvent],
+
+  listensTo: [
+    {
+      event: 'core.claude-code.tool.result',
+      handler: (payload, ctx) => {
+        const p = payload as {
+          sessionId: string;
+          projectPath: string;
+          cwd: string;
+          branch: string | null;
+          toolUseId: string;
+          toolName: string;
+          isError: boolean;
+          output: string;
+          timestamp: string;
+        };
+
+        // Only process successful Bash/Skill results
+        if (p.isError) return;
+        if (p.toolName !== 'Bash' && p.toolName !== 'Skill') return;
+
+        // Parse the git commit success output for hash and details
+        const parsed = parseCommitOutput(p.output);
+        if (!parsed) return;
+
+        ctx.logger.info('Commit created — about to emit', {
+          toolUseId: p.toolUseId,
+          commitHash: parsed.hash,
+          commitMessage: parsed.message,
+          filesChanged: parsed.filesChanged,
+        });
+        try {
+          ctx.emit('commit.created', {
+          sessionId: p.sessionId,
+          projectPath: p.projectPath,
+          cwd: p.cwd,
+          branch: p.branch,
+          commitHash: parsed.hash,
+          commitMessage: parsed.message,
+          filesChanged: parsed.filesChanged,
+          toolUseId: p.toolUseId,
+          timestamp: p.timestamp,
+        });
+          ctx.logger.info('Commit created — emit succeeded');
+        } catch (err) {
+          ctx.logger.error('Commit created — emit FAILED', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      },
+    },
+    {
+      event: 'core.claude-code.pr.created',
+      handler: (payload, ctx) => {
+        const p = payload as {
+          sessionId: string;
+          projectPath: string;
+          cwd: string;
+          branch: string | null;
+          prNumber: number | null;
+          prUrl: string;
+          prRepository: string | null;
+          timestamp: string;
+        };
+
+        ctx.logger.info('PR created', {
+          prNumber: p.prNumber,
+          prUrl: p.prUrl,
+          prRepository: p.prRepository,
+        });
+        ctx.emit('pr.created', {
+          sessionId: p.sessionId,
+          projectPath: p.projectPath,
+          cwd: p.cwd,
+          branch: p.branch,
+          prNumber: p.prNumber,
+          prUrl: p.prUrl,
+          prRepository: p.prRepository,
+          timestamp: p.timestamp,
+        });
+      },
+    },
   ],
 
   canvases: {
