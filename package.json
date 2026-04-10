@@ -1,39 +1,24 @@
 {
   "name": "plugin-github-cli",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
-  "description": "GitHub integration via local gh CLI — PRs, issues, repos, releases, gists, and workflow runs",
+  "description": "GitHub CLI plugin — detects commits and PRs from Claude Code sessions, emits events with enriched repo metadata",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./renderer": "./src/renderer.ts",
-    "./schema": "./src/schema.ts",
-    "./ui": "./src/ui/index.ts"
+    "./renderer": "./src/renderer.ts"
   },
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit",
-    "codegen": "graphql-codegen --config codegen.ts",
-    "lint": "eslint .",
-    "lint:fix": "eslint . --fix",
-    "format:check": "prettier --check .",
-    "format": "prettier --write ."
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@tryvienna/sdk": "^0.1.6",
     "zod": "^3.25.67"
   },
   "devDependencies": {
-    "@graphql-codegen/cli": "^5.0.6",
-    "@tryvienna/ui": "^0.0.7",
     "@types/node": "^25.3.2",
-    "@types/react": "^19.0.0",
-    "graphql": "^16.13.2",
-    "graphql-tag": "^2.12.6",
-    "lucide-react": "^0.500.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
     "typescript": "^5.9.3",
     "vitest": "^4.1.1"
   }
